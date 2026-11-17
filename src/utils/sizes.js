@@ -58,6 +58,9 @@ const DECORATION = /[\p{Extended_Pictographic}\uFE0F\u200D]/gu;
 function tidy(value) {
   return String(value == null ? "" : value)
     .replace(DECORATION, "")
+    // "42 / Express": stores with Express and Standard per size (UNION) put
+    // the delivery choice after the size in the variant title.
+    .replace(/\s*\/\s*(standard|express)\s*$/i, "")
     .replace(/,/g, ".")
     .replace(/\s+/g, " ")
     .trim();

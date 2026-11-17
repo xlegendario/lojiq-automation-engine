@@ -120,6 +120,18 @@ export const STORES = {
     stockCheck: { ownLocations: ["67834773642"] },
   }),
 
+  // Every size twice: "42 / Express" (consignor stock, 48h) and
+  // "42 / Standard" (autopricing, sourced after the sale). The choice goes
+  // to UOL's Delivery field. Express is already stocked on our location by
+  // the consignment run and Standard must never be, so nothing is connected.
+  union: store({
+    merchantId: "recYJgfQMAAXkrY4Q",
+    name: "UNION Amsterdam",
+    minPrice: 0,
+    excludeWords: ["cadeaubon", "giftcard", "gift card"],
+    connectInventory: false,
+  }),
+
   sneakerask: store({
     merchantId: "recsG470xt53Vy8KF",
     name: "SneakerAsk",

@@ -56,7 +56,15 @@ const UOL = {
   shopifyProductName: "fldsGdXMRXV6CPJm0",
   client: "fldtFYYuutWDgbWRv",
   price: "flduclYxpxKgYXRot",
+  delivery: "fldhYXdPsWpHFivPt",
 };
+
+// "42 / Express" -> "Express". Only stores with the delivery option have it.
+function deliveryOf(variantTitle) {
+  const match = String(variantTitle ?? "").match(/\/\s*(express|standard)\s*$/i);
+
+  return match ? match[1][0].toUpperCase() + match[1].slice(1).toLowerCase() : null;
+}
 
 const PENDING = {
   risk: "fld0s0D0Oa6XcP0p2",
@@ -479,6 +487,7 @@ async function decideLine({ store, merchant, shop, candidate, rate, fulfillmentC
     product,
     price: Math.round(Number(line.price) * rate * 100) / 100,
     paymentStatus: candidate.paymentStatus,
+    delivery: deliveryOf(line.variant_title),
   };
 }
 
@@ -543,6 +552,7 @@ async function createIntakeRecord({ decision, merchant, candidate }) {
   if (p.sku) fields[f.sku] = p.sku;
   if (RISK_LEVELS.has(p.risk)) fields[f.risk] = p.risk;
   if (decision.target === "pending") fields[f.notes] = "Store might have stock";
+  if (decision.delivery && f.delivery) fields[f.delivery] = decision.delivery;
 
   const tableId =
     decision.target === "uol" ? config.uolTableId : config.pendingIntakeTableId;
