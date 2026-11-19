@@ -391,7 +391,9 @@ async function decideLine({ store, merchant, shop, candidate, rate, fulfillmentC
     product = {
       name: listing.stockx_product_name,
       brand: listing.brand,
-      sku: listing.sku,
+      // A null sku is not a correction of ours, only a row the sync never
+      // filled (ORD-033427): the store's own SKU is then the best we have.
+      sku: listing.sku || listing.shopify_sku || null,
       picture: listing.picture_url,
       risk: listing.match_risk_level,
       productId: listing.shopify_product_id,

@@ -21,7 +21,7 @@ export async function findStoreListing({
   const params = new URLSearchParams({
     select:
       "shopify_product_id,shopify_variant_id,shopify_inventory_item_id," +
-      "size,sku,stockx_product_name,brand,picture_url,match_risk_level",
+      "size,sku,shopify_sku,stockx_product_name,brand,picture_url,match_risk_level",
     merchant_record_id: `eq.${merchantRecordId}`,
     shopify_product_id: `eq.${shopifyProductId}`,
     shopify_variant_id: `eq.${shopifyVariantId}`,
