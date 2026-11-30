@@ -22,6 +22,8 @@ import {
   getTracking,
 } from "../services/aftership.js";
 import { fetchJson } from "../utils/http.js";
+import { getRecord } from "../services/airtable.js";
+import { sendExternalSaleDelivered } from "../services/notifications.js";
 
 let running = false;
 
@@ -184,6 +186,21 @@ export async function runExternalParcelTrackingSync(
     if (updates.length && !config.externalParcelsShadowMode) {
       const result = await portal("/tracking/update", { updates });
       summary.deliveredDeals = result.delivered || [];
+
+      // The same "delivered" message in Discord as store orders and Member
+      // WTBs get. A failed message never undoes the delivery itself.
+      for (const deal of result.delivered_details || []) {
+        try {
+          const units = new Map();
+          for (const id of new Set((deal.pairs || []).map(pair => pair.inventory_unit_record_id).filter(Boolean))) {
+            const unit = await getRecord(config.mainBaseId, config.inventoryUnitsTableId, id).catch(() => null);
+            if (unit) units.set(id, unit);
+          }
+          await sendExternalSaleDelivered({ deal, units });
+        } catch (error) {
+          console.error("[external-parcels] delivered message failed", { deal: deal.deal, message: error.message });
+        }
+      }
 
       if (result.unknown?.length) {
         console.warn("[external-parcels] parcels the portal does not know", result.unknown);

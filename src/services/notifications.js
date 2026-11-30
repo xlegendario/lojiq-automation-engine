@@ -89,6 +89,68 @@ export async function sendMemberWtbDelivered({ memberWtb, buyer }) {
   });
 }
 
+// The delivered embed for an External Sales deal (EXTD-), 30-11-2026.
+//
+// External Sales never had one: their parcels are followed through the Lojiq
+// portal, which only told the engine the deal number. The portal now sends
+// the pairs along. One message per deal, the pairs grouped per seller, since
+// that is who gets paid once it is delivered. units: Map inventory unit
+// record id -> Airtable record (or missing).
+export async function sendExternalSaleDelivered({ deal, units = new Map() }) {
+  if (!config.deliveredDiscordWebhookUrl) return;
+
+  const bySeller = new Map();
+  for (const pair of deal.pairs || []) {
+    const unit = units.get(pair.inventory_unit_record_id)?.fields || {};
+    const sellerId = first(unit["Seller ID (Lookup)"]) || "Unknown";
+    const name = first(unit["Seller Company Name"]) || first(unit["Seller Name"]) || "";
+    const key = `${sellerId}|${name}`;
+    if (!bySeller.has(key)) bySeller.set(key, { sellerId, name, lines: [] });
+    bySeller.get(key).lines.push(
+      `${pair.item_id || "?"} · ${pair.product_name || pair.sku || ""} · ${pair.size || ""} · ${unit["Payment Status"] || "Unknown"}`
+    );
+  }
+
+  const groups = [...bySeller.values()];
+  const shown = groups.slice(0, 20);
+  const fields = [
+    { name: "Buyer:", value: clip(deal.buyer_company || deal.buyer_name || "Unknown", 256), inline: false },
+    { name: "Deal:", value: deal.deal || "", inline: true },
+    { name: "Pairs:", value: String((deal.pairs || []).length), inline: true },
+    { name: "​", value: "​", inline: false },
+    ...shown.map(group => ({
+      name: clip(`${group.sellerId}${group.name ? ` · ${group.name}` : ""}`, 256),
+      value: clip(group.lines.join("\n"), 1024),
+      inline: false,
+    })),
+  ];
+  if (groups.length > shown.length) {
+    fields.push({ name: "​", value: `…and ${groups.length - shown.length} more sellers`, inline: false });
+  }
+
+  const one = (deal.pairs || []).length === 1 ? deal.pairs[0] : null;
+
+  await fetchJson(config.deliveredDiscordWebhookUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      embeds: [{
+        title: "📦 EXTERNAL SALE DELIVERED!",
+        description: one
+          ? `**${one.product_name || ""}**\n${one.sku || ""}\n${one.size || ""}`
+          : `**${(deal.pairs || []).length} pairs**`,
+        color: 16776960,
+        fields,
+      }],
+    }),
+  });
+}
+
+function clip(value, max) {
+  const s = String(value ?? "");
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s || "​";
+}
+
 function first(value) {
   return Array.isArray(value) ? value[0] : value;
 }
