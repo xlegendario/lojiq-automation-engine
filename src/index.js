@@ -32,6 +32,10 @@ import {
 } from "./jobs/orderIntakeSync.js";
 
 import {
+  runDeliveryDateSync,
+} from "./jobs/deliveryDateSync.js";
+
+import {
   runMakeWatchers,
   watcherResults,
 } from "./jobs/makeWatchers.js";
@@ -75,6 +79,7 @@ const lastRuns = {
   storeFulfillment: null,
   releaseHeldOrders: null,
   externalParcels: null,
+  deliveryDates: null,
   orderIntake: null,
 };
 
@@ -189,6 +194,12 @@ app.get(
 
           lastRun:
             lastRuns.externalParcels,
+        },
+
+        deliveryDates: {
+          schedule: config.deliveryDatesCron,
+          lookbackDays: config.deliveryDatesLookbackDays,
+          lastRun: lastRuns.deliveryDates,
         },
 
         releaseHeldOrders: {
@@ -388,6 +399,33 @@ app.post(
       .json(result);
   }
 );
+
+// Delivery dates for seller payouts. ?since=2026-11-01 backfills from that
+// day, ?dryRun=1 reads AfterShip without writing.
+app.post(
+  "/jobs/delivery-date-sync/run",
+  authorize,
+  async (req, res) => {
+    const result = await runAndStore("deliveryDates", "manual", {
+      since: String(req.query.since || ""),
+      dryRun: ["1", "true", "yes"].includes(String(req.query.dryRun || "").toLowerCase()),
+    });
+    res.status(result?.skipped ? 409 : 200).json(result);
+  }
+);
+
+// Daily safety net for delivery dates the tracking sync did not write, and
+// once shortly after start, so a deploy fills the gap straight away.
+cron.schedule(
+  config.deliveryDatesCron,
+  () => void runAndStore("deliveryDates", "scheduler"),
+  { timezone: "UTC" }
+);
+
+setTimeout(
+  () => void runAndStore("deliveryDates", "startup"),
+  STARTUP_GRACE_MS + 60 * 1000
+).unref();
 
 // Watchers (former Make scenarios). ?only=key1,key2&force=1 runs them now.
 app.post(
@@ -664,6 +702,11 @@ async function runAndStore(
     orderIntake: {
       runner: runOrderIntakeSync,
       logName: "order-intake",
+    },
+
+    deliveryDates: {
+      runner: runDeliveryDateSync,
+      logName: "delivery-dates",
     },
   };
 

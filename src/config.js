@@ -269,6 +269,17 @@ export const config = {
     )
   ),
 
+  // Delivery dates for seller payouts (jobs/deliveryDateSync.js): daily
+  // catch-up for whatever the tracking sync did not write.
+  deliveryDatesCron:
+    process.env.DELIVERY_DATE_SYNC_CRON ||
+    "15 5 * * *",
+
+  deliveryDatesLookbackDays: Math.max(
+    1,
+    Number(process.env.DELIVERY_DATE_SYNC_LOOKBACK_DAYS || 45)
+  ),
+
   lojiqPortalBaseUrl: (
     process.env.LOJIQ_PORTAL_BASE_URL || ""
   ).replace(/\/$/, ""),

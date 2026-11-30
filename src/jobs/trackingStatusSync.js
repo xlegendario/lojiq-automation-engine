@@ -3,6 +3,7 @@ import { config } from "../config.js";
 import { listRecords, getRecord, updateRecord } from "../services/airtable.js";
 import { getTracking } from "../services/aftership.js";
 import { sendDeliveredDiscord, sendItemShipped, sendMemberWtbDelivered } from "../services/notifications.js";
+import { recordDelivery } from "../services/deliveries.js";
 
 let running = false;
 
@@ -118,7 +119,7 @@ async function processOrder(order) {
   }
 
   if (tag === "Delivered") {
-    await handleDelivered(order);
+    await handleDelivered(order, tracking);
     return "delivered";
   }
 
@@ -159,6 +160,15 @@ async function processMemberWtb(record) {
       );
 
       await sendMemberWtbDelivered({ memberWtb: record, buyer });
+
+      // When it arrived, for the seller's payout date (shipment_deliveries).
+      await recordDelivery({
+        reference: fields["Member WTB ID"],
+        kind: "member_wtb",
+        recordId: record.id,
+        trackingNumber: fields["Tracking Number"],
+        tracking,
+      });
     }
 
     console.log("[tracking-sync] MEMBER WTB DELIVERED", auditMemberWtb(record));
@@ -192,7 +202,7 @@ async function handleShipped(order) {
   console.log("[tracking-sync] SHIPPED", audit(order));
 }
 
-async function handleDelivered(order) {
+async function handleDelivered(order, tracking) {
   if (!config.shadowMode) {
     await updateRecord(config.mainBaseId, config.uolTableId, order.id, {
       "Fulfillment Status": "Fulfilled",
@@ -206,6 +216,17 @@ async function handleDelivered(order) {
   ]);
 
   if (!config.shadowMode) await sendDeliveredDiscord({ order, seller, inventoryUnit });
+
+  // When it arrived, for the seller's payout date (shipment_deliveries).
+  if (!config.shadowMode) {
+    await recordDelivery({
+      reference: order.fields["Order ID"],
+      kind: "order",
+      recordId: order.id,
+      trackingNumber: order.fields["Tracking Number"],
+      tracking,
+    });
+  }
 
   console.log("[tracking-sync] DELIVERED", audit(order, {
     sellerId: seller?.id || null,
