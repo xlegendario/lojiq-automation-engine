@@ -401,13 +401,15 @@ app.post(
 );
 
 // Delivery dates for seller payouts. ?since=2026-11-01 backfills from that
-// day, ?dryRun=1 reads AfterShip without writing.
+// day, ?scope=to-pay also reads every unit still on To Pay without a date,
+// ?dryRun=1 reads AfterShip without writing.
 app.post(
   "/jobs/delivery-date-sync/run",
   authorize,
   async (req, res) => {
     const result = await runAndStore("deliveryDates", "manual", {
       since: String(req.query.since || ""),
+      scope: String(req.query.scope || ""),
       dryRun: ["1", "true", "yes"].includes(String(req.query.dryRun || "").toLowerCase()),
     });
     res.status(result?.skipped ? 409 : 200).json(result);
