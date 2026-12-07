@@ -36,6 +36,10 @@ import {
 } from "./jobs/deliveryDateSync.js";
 
 import {
+  runShopifyTokenRefresh,
+} from "./jobs/shopifyTokenRefresh.js";
+
+import {
   runMakeWatchers,
   watcherResults,
 } from "./jobs/makeWatchers.js";
@@ -81,6 +85,7 @@ const lastRuns = {
   externalParcels: null,
   deliveryDates: null,
   orderIntake: null,
+  shopifyTokens: null,
 };
 
 app.get(
@@ -429,6 +434,28 @@ setTimeout(
   STARTUP_GRACE_MS + 60 * 1000
 ).unref();
 
+// Shopify tokens that expire (apps created from 01-12-2026). ?only=recXXX
+// runs one store, ?dryRun=1 says what it would do without asking Shopify.
+app.post(
+  "/jobs/shopify-tokens/run",
+  authorize,
+  async (req, res) => {
+    const result = await runAndStore("shopifyTokens", "manual", {
+      only: String(req.query.only || ""),
+      dryRun: ["1", "true", "yes"].includes(String(req.query.dryRun || "").toLowerCase()),
+    });
+    res.status(result?.skipped ? 409 : 200).json(result);
+  }
+);
+
+// Every five minutes: a token is renewed once it has less than 50 minutes
+// left, so what services read from Merchants always has ~45 minutes to go.
+cron.schedule(
+  "*/5 * * * *",
+  () => void runAndStore("shopifyTokens", "scheduler"),
+  { timezone: "UTC" }
+);
+
 // Watchers (former Make scenarios). ?only=key1,key2&force=1 runs them now.
 app.post(
   "/jobs/watchers/run",
@@ -709,6 +736,11 @@ async function runAndStore(
     deliveryDates: {
       runner: runDeliveryDateSync,
       logName: "delivery-dates",
+    },
+
+    shopifyTokens: {
+      runner: runShopifyTokenRefresh,
+      logName: "shopify-tokens",
     },
   };
 
