@@ -33,6 +33,7 @@ import {
   STORES,
   lineSkipReason,
   orderPaymentStatus,
+  storeShipsItself,
 } from "./orderIntakeStores.js";
 
 let running = false;
@@ -221,6 +222,7 @@ async function runStore({ key, store, write, compare, lookbackMinutes, decisions
     storeUrl: m["Shopify Store URL"],
     token: m["Shopify Token"],
     ourLocation: String(m["Shopify Location ID"] ?? "").trim(),
+    ownLocation: String(m["Shopify Own Stock Location ID"] ?? "").trim(),
   };
 
   const shop = {
@@ -470,6 +472,52 @@ async function decideLine({ store, merchant, shop, candidate, rate, fulfillmentC
         inventoryItemId,
         locationId: assigned,
       });
+    }
+  }
+
+  // A store with a location of its own (Merchants "Shopify Own Stock Location
+  // ID") ships what is sold from there itself; everything else is for us.
+  // When Shopify cannot tell us, the line comes in as it did before: an order
+  // too many is seen, an order that never arrives is not.
+  if (!store.stockCheck && merchant.ownLocation) {
+    try {
+      const orderKey = String(order.id);
+
+      if (!fulfillmentCache.has(orderKey)) {
+        fulfillmentCache.set(
+          orderKey,
+          await getShopifyFulfillmentOrders({ ...shop, orderId: order.id })
+        );
+      }
+
+      const forLine = fulfillmentCache
+        .get(orderKey)
+        .find(fo =>
+          (fo.line_items || []).some(li => String(li.line_item_id) === String(line.id))
+        );
+
+      assigned = String(forLine?.assigned_location_id ?? "");
+
+      if (assigned === merchant.ownLocation && inventoryItemId) {
+        available = await getInventoryAvailable({
+          ...shop,
+          inventoryItemId,
+          locationId: assigned,
+        });
+      }
+    } catch (error) {
+      console.warn(`[order-intake] own stock check failed for ${order.name}`, error.message);
+    }
+
+    if (storeShipsItself({ line, assigned, available, ownLocation: merchant.ownLocation })) {
+      return {
+        target: null,
+        reason: `the store's own pair: assigned=${assigned} available=${available ?? "n/a"}`,
+        via,
+        size,
+        product,
+        price: Math.round(Number(line.price) * rate * 100) / 100,
+      };
     }
   }
 

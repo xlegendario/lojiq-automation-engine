@@ -9,7 +9,9 @@
 //   excludeWords        a line is skipped when its product name or variant
 //                       title contains one of these (case does not matter).
 //                       Variant words mark stock the store ships itself:
-//                       APLUG "48H"/"72H", SNEAKEREGEER "⚡".
+//                       APLUG "48H"/"72H", SNEAKEREGEER "⚡" (only on
+//                       orders from before 14-12-2026; since then its own
+//                       stock sits on a location, see storeShipsItself).
 //   excludeSkus         a line is skipped when its SKU contains one of these
 //   shoesOnly           skip lines whose size has no number (clothing)
 //   excludeOrderTags    skip whole orders carrying one of these tags
@@ -168,6 +170,17 @@ export function lineSkipReason(settings, line) {
   if (sku) return `excluded SKU "${sku}"`;
 
   return null;
+}
+
+// True when a line was sold from the store's own location and the pair was
+// really there. Shopify takes a sold pair off "available" at once, so 0 or
+// more means it was in stock and below 0 means it was sold without one. A
+// line the store already shipped from there stays its own, also when a later
+// order takes the location below 0.
+export function storeShipsItself({ line, assigned, available, ownLocation }) {
+  if (!ownLocation || assigned !== ownLocation) return false;
+  if (line?.fulfillment_status === "fulfilled") return true;
+  return available != null && available >= 0;
 }
 
 const COD_GATEWAYS = ["pagamento alla consegna", "cash on delivery"];
