@@ -23,6 +23,7 @@ import {
   getShopifyFulfillmentOrders,
   getShopifyProduct,
   getShopifyVariant,
+  getOrderLineGroups,
   listIntakeOrders,
 } from "../services/shopify.js";
 import { findStoreListing } from "../services/supabase.js";
@@ -58,6 +59,7 @@ const UOL = {
   client: "fldtFYYuutWDgbWRv",
   price: "flduclYxpxKgYXRot",
   delivery: "fldhYXdPsWpHFivPt",
+  offerMarginOverride: "fldgT80WEMD67h93Q",
 };
 
 // "42 / Express" -> "Express". Only stores with the delivery option have it.
@@ -284,6 +286,7 @@ async function runStore({ key, store, write, compare, lookbackMinutes, decisions
   const rate =
     store.currency && store.currency !== "EUR" ? await eurRate(store.currency) : 1;
   const fulfillmentCache = new Map();
+  const groupCache = new Map();
 
   for (const candidate of candidates) {
     const { order, line } = candidate;
@@ -303,6 +306,7 @@ async function runStore({ key, store, write, compare, lookbackMinutes, decisions
         candidate,
         rate,
         fulfillmentCache,
+        groupCache,
         write,
       });
 
@@ -360,7 +364,7 @@ async function runStore({ key, store, write, compare, lookbackMinutes, decisions
   return stats;
 }
 
-async function decideLine({ store, merchant, shop, candidate, rate, fulfillmentCache, write }) {
+async function decideLine({ store, merchant, shop, candidate, rate, fulfillmentCache, groupCache = new Map(), write }) {
   const { order, line } = candidate;
 
   const listing = await findStoreListing({
@@ -529,15 +533,55 @@ async function decideLine({ store, merchant, shop, candidate, rate, fulfillmentC
       ? "pending"
       : "uol";
 
+  const set = await setPricing({ store, shop, order, line, groupCache });
+
   return {
     target,
     reason: `assigned=${assigned || "-"} ours=${merchant.ourLocation} available=${available ?? "n/a"}`,
     via,
     size: String(size).trim(),
     product,
-    price: Math.round(Number(line.price) * rate * 100) / 100,
+    price: Math.round(Number(set?.price ?? line.price) * rate * 100) / 100,
+    offerMarginOverride: set?.fee ?? null,
     paymentStatus: candidate.paymentStatus,
     delivery: deliveryOf(line.variant_title),
+  };
+}
+
+// A line sold as part of a full set (store.sets): its own list price instead
+// of its share of the set price, and the set fee. Null for any other line, or
+// when Shopify cannot tell - the line then comes in as it always did.
+export async function setPricing({ store, shop, order, line, groupCache }) {
+  if (!store.sets) return null;
+
+  const tagged = String(order.tags ?? "")
+    .split(",")
+    .some(tag => tag.trim().toLowerCase() === store.sets.orderTag);
+
+  let info = null;
+
+  try {
+    const key = String(order.id);
+
+    if (!groupCache.has(key)) {
+      groupCache.set(key, await getOrderLineGroups({ ...shop, orderId: order.id }));
+    }
+
+    info = groupCache.get(key).get(String(line.id)) || null;
+  } catch (error) {
+    console.warn(`[order-intake] set check failed for ${order.name}`, error.message);
+  }
+
+  const inSet =
+    tagged || String(info?.group ?? "").toLowerCase().includes(store.sets.groupPattern);
+
+  if (!inSet) return null;
+
+  const listPrice = Number(info?.listPrice);
+
+  return {
+    price: listPrice > Number(line.price) ? listPrice : Number(line.price),
+    fee: store.sets.fee,
   };
 }
 
@@ -598,6 +642,9 @@ async function createIntakeRecord({ decision, merchant, candidate }) {
   };
 
   if (p.name) fields[f.productName] = p.name;
+  if (decision.offerMarginOverride && f.offerMarginOverride) {
+    fields[f.offerMarginOverride] = decision.offerMarginOverride;
+  }
   if (p.brand) fields[f.brand] = p.brand;
   if (p.sku) fields[f.sku] = p.sku;
   if (RISK_LEVELS.has(p.risk)) fields[f.risk] = p.risk;

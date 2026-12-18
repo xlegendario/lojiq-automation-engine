@@ -202,6 +202,42 @@ export async function listIntakeOrders({
   return orders;
 }
 
+// Per line of one order: the bundle it was sold in (Shopify's lineItemGroup,
+// e.g. "... - Full Set") and the variant's own list price. REST has neither:
+// a bundle line there only shows its share of the bundle price.
+export async function getOrderLineGroups({
+  storeUrl,
+  accessToken,
+  apiVersion,
+  orderId,
+}) {
+  const baseUrl = intakeBase(storeUrl, accessToken);
+  const query = `query ($id: ID!) { order(id: $id) { lineItems(first: 100) {
+    nodes { id lineItemGroup { title } variant { price } } } } }`;
+
+  const { body } = await shopifyRequestWithHeaders({
+    url: `${baseUrl}/admin/api/${apiVersion}/graphql.json`,
+    accessToken,
+    method: "POST",
+    requestBody: { query, variables: { id: `gid://shopify/Order/${orderId}` } },
+  });
+
+  if (body?.errors?.length) {
+    throw new Error(`Shopify GraphQL: ${body.errors.map(e => e.message).join("; ")}`);
+  }
+
+  const lines = new Map();
+
+  for (const node of body?.data?.order?.lineItems?.nodes || []) {
+    lines.set(String(node.id).split("/").pop(), {
+      group: node.lineItemGroup?.title || null,
+      listPrice: Number(node.variant?.price),
+    });
+  }
+
+  return lines;
+}
+
 export async function getShopifyVariant({
   storeUrl,
   accessToken,

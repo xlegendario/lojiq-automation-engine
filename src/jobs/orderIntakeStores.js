@@ -41,6 +41,7 @@ const defaults = {
   excludeRoundPrices: false,
   paidOnly: false,
   stockCheck: null,
+  sets: null,
   connectInventory: true,
   skuSource: "product",
   requireLocationSync: true,
@@ -132,6 +133,14 @@ export const STORES = {
     minPrice: 0,
     excludeWords: ["cadeaubon", "giftcard", "gift card"],
     connectInventory: false,
+    // An order with an open balance (an order edit waiting for its payment
+    // link) is not sold yet; its lines come in once it is paid.
+    paidOnly: true,
+    // A full set sells below two loose pieces. The pieces still come in at
+    // their own list price, so the consignor's ceiling is that of a loose
+    // piece, and we take 5 per piece instead of 10 (one order, one parcel).
+    // The tag is for sets put together by hand, such as an order edit.
+    sets: { groupPattern: "full set", orderTag: "full-set", fee: 5 },
   }),
 
   sneakerask: store({
