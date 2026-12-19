@@ -40,6 +40,10 @@ import {
 } from "./jobs/shopifyTokenRefresh.js";
 
 import {
+  runStoreOrderOutcomes,
+} from "./jobs/storeOrderOutcomes.js";
+
+import {
   runMakeWatchers,
   watcherResults,
 } from "./jobs/makeWatchers.js";
@@ -86,6 +90,7 @@ const lastRuns = {
   deliveryDates: null,
   orderIntake: null,
   shopifyTokens: null,
+  storeOrderOutcomes: null,
 };
 
 app.get(
@@ -434,6 +439,13 @@ setTimeout(
   STARTUP_GRACE_MS + 60 * 1000
 ).unref();
 
+// How Select Store's and SNEAKEREGEER's orders ended. Reads a store once and
+// skips it from then on.
+setTimeout(
+  () => void runAndStore("storeOrderOutcomes", "startup"),
+  STARTUP_GRACE_MS + 30 * 1000
+).unref();
+
 // Shopify tokens that expire (apps created from 01-12-2026). ?only=recXXX
 // runs one store, ?dryRun=1 says what it would do without asking Shopify.
 app.post(
@@ -741,6 +753,11 @@ async function runAndStore(
     shopifyTokens: {
       runner: runShopifyTokenRefresh,
       logName: "shopify-tokens",
+    },
+
+    storeOrderOutcomes: {
+      runner: runStoreOrderOutcomes,
+      logName: "store-order-outcomes",
     },
   };
 

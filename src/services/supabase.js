@@ -40,3 +40,31 @@ export async function findStoreListing({
 
   return Array.isArray(rows) && rows.length ? rows[0] : null;
 }
+
+const restHeaders = () => ({
+  apikey: config.supabaseKey,
+  Authorization: `Bearer ${config.supabaseKey}`,
+  "Content-Type": "application/json",
+});
+
+export async function hasOrderOutcomes(store) {
+  assertConfigured();
+  const params = new URLSearchParams({ select: "line_id", store: `eq.${store}`, limit: "1" });
+  const rows = await fetchJson(`${config.supabaseUrl}/rest/v1/store_order_outcomes?${params}`, {
+    headers: restHeaders(),
+  });
+  return rows.length > 0;
+}
+
+export async function saveOrderOutcomes(rows) {
+  assertConfigured();
+  const unique = [...new Map(rows.map(row => [row.line_id, row])).values()];
+
+  for (let i = 0; i < unique.length; i += 500) {
+    await fetchJson(`${config.supabaseUrl}/rest/v1/store_order_outcomes?on_conflict=store,line_id`, {
+      method: "POST",
+      headers: { ...restHeaders(), Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify(unique.slice(i, i + 500)),
+    });
+  }
+}
