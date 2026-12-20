@@ -21,6 +21,11 @@
 //                       { ownLocations }: when Shopify assigned the line to
 //                       one of these locations and the store still has stock
 //                       there, the store looks first (Pending Intake).
+//   ourStock            our 48 hour stock is live in this store. A line sold
+//                       on it gets "Promised Ship By" in UOL: "location"
+//                       when Shopify assigned it to our location and the
+//                       pair was there, "express" when the buyer chose
+//                       Express (UNION). Null: our stock is not listed.
 //   connectInventory    stock the item at our location in their Shopify,
 //                       so "Move to our location" can work later
 //   skuSource           only for lines without a store listing: "product"
@@ -41,6 +46,7 @@ const defaults = {
   excludeRoundPrices: false,
   paidOnly: false,
   stockCheck: null,
+  ourStock: null,
   sets: null,
   connectInventory: true,
   skuSource: "product",
@@ -54,6 +60,7 @@ export const STORES = {
   goldenbean: store({
     merchantId: "recUCsNjUkAbw0QuC",
     name: "The Golden Bean Coffee & Kicks",
+    ourStock: "location",
     minPrice: 0,
     excludeOrderTags: ["FLOWSTOCK"],
   }),
@@ -61,6 +68,7 @@ export const STORES = {
   fastcop: store({
     merchantId: "recnfpGr6MrJbEvwX",
     name: "FastCop Store",
+    ourStock: "location",
     minPrice: 0,
     excludeOrderTags: ["FLOWSTOCK"],
   }),
@@ -68,6 +76,7 @@ export const STORES = {
   sneakeregeer: store({
     merchantId: "rechUAQ4tLIp19QV9",
     name: "SNEAKEREGEER",
+    ourStock: "location",
     excludeWords: ["cadeaubon", "giftcard", "⚡"],
     excludeOrderTags: ["FLOWSTOCK"],
   }),
@@ -85,6 +94,8 @@ export const STORES = {
   genky: store({
     merchantId: "recNqfgpqHFppbkeT",
     name: "Genky Sneakers",
+    // Slow stock sits on our Partner location there and promises nothing.
+    ourStock: "location",
     excludeWords: ["cadeaubon", "giftcard", "Fear of God", "Pop Mart"],
     shoesOnly: true,
   }),
@@ -92,6 +103,7 @@ export const STORES = {
   mentastore: store({
     merchantId: "recmfT0GbMwQEQsJw",
     name: "Mentastore V.O.F.",
+    ourStock: "location",
     excludeWords: ["cadeaubon", "giftcard", "Fear of God", "Pop Mart"],
     shoesOnly: true,
   }),
@@ -130,6 +142,7 @@ export const STORES = {
   union: store({
     merchantId: "recYJgfQMAAXkrY4Q",
     name: "UNION Amsterdam",
+    ourStock: "express",
     minPrice: 0,
     excludeWords: ["cadeaubon", "giftcard", "gift card"],
     connectInventory: false,
@@ -190,6 +203,49 @@ export function storeShipsItself({ line, assigned, available, ownLocation }) {
   if (!ownLocation || assigned !== ownLocation) return false;
   if (line?.fulfillment_status === "fulfilled") return true;
   return available != null && available >= 0;
+}
+
+// Sold on our own stock: Shopify gave the line to our location and the pair
+// was on it (0 or more left, see storeShipsItself). Below 0, or no stock
+// level there at all, means our location only caught an order nobody had.
+export function soldOnOurStock({ assigned, available, ourLocation }) {
+  return Boolean(ourLocation) && assigned === ourLocation && available != null && available >= 0;
+}
+
+// Days a 48 hour promise does not count, besides Saturday and Sunday.
+const HOLIDAYS = new Set(["12-25", "01-01"]);
+
+const DAY = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/Amsterdam",
+  weekday: "short",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+function dayOff(date) {
+  const { weekday, month, day } = Object.fromEntries(
+    DAY.formatToParts(date).map(p => [p.type, p.value])
+  );
+
+  return ["Sat", "Sun"].includes(weekday) || HOLIDAYS.has(`${month}-${day}`);
+}
+
+// 48 hours on working days, Amsterdam time: sold Friday 14:00 ships by
+// Tuesday 14:00; sold in the weekend counts from Monday 00:00.
+export function promisedShipBy(soldAt, hours = 48) {
+  const start = Date.parse(soldAt ?? "");
+  if (!Number.isFinite(start)) return null;
+
+  const MINUTE = 60000;
+  let at = start;
+  let left = hours * 60;
+
+  while (left > 0) {
+    if (!dayOff(new Date(at))) left -= 1;
+    at += MINUTE;
+  }
+
+  return new Date(at).toISOString();
 }
 
 const COD_GATEWAYS = ["pagamento alla consegna", "cash on delivery"];

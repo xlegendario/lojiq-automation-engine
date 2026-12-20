@@ -34,6 +34,8 @@ import {
   STORES,
   lineSkipReason,
   orderPaymentStatus,
+  promisedShipBy,
+  soldOnOurStock,
   storeShipsItself,
 } from "./orderIntakeStores.js";
 
@@ -60,6 +62,7 @@ const UOL = {
   price: "flduclYxpxKgYXRot",
   delivery: "fldhYXdPsWpHFivPt",
   offerMarginOverride: "fldgT80WEMD67h93Q",
+  promisedShipBy: "fldHxpZBCbHs2xMJs",
 };
 
 // "42 / Express" -> "Express". Only stores with the delivery option have it.
@@ -308,7 +311,10 @@ async function runStore({ key, store, write, compare, lookbackMinutes, decisions
         fulfillmentCache,
         groupCache,
         write,
+        stats,
       });
+
+      if (decision?.promisedShipBy) stats.onOurStock = (stats.onOurStock || 0) + 1;
 
       decisions.push({
         store: key,
@@ -323,6 +329,7 @@ async function runStore({ key, store, write, compare, lookbackMinutes, decisions
         via: decision?.via ?? null,
         target: decision?.target ?? "skip",
         reason: decision?.reason,
+        promisedShipBy: decision?.promisedShipBy ?? null,
         ...(compare ? { make: madeBy || "none" } : {}),
       });
 
@@ -364,7 +371,7 @@ async function runStore({ key, store, write, compare, lookbackMinutes, decisions
   return stats;
 }
 
-async function decideLine({ store, merchant, shop, candidate, rate, fulfillmentCache, groupCache = new Map(), write }) {
+async function decideLine({ store, merchant, shop, candidate, rate, fulfillmentCache, groupCache = new Map(), write, stats = {} }) {
   const { order, line } = candidate;
 
   const listing = await findStoreListing({
@@ -432,6 +439,47 @@ async function decideLine({ store, merchant, shop, candidate, rate, fulfillmentC
       productId: String(line.product_id),
       variantId: String(line.variant_id),
     };
+  }
+
+  // Before the connect below: that puts every item on our location with a
+  // stock of 0, after which an order without a pair looks like one of ours.
+  const delivery = deliveryOf(line.variant_title);
+  let ours = store.ourStock === "express" && delivery === "Express";
+
+  if (store.ourStock === "location" && merchant.ourLocation && inventoryItemId) {
+    try {
+      const orderKey = String(order.id);
+
+      if (!fulfillmentCache.has(orderKey)) {
+        fulfillmentCache.set(
+          orderKey,
+          await getShopifyFulfillmentOrders({ ...shop, orderId: order.id })
+        );
+      }
+
+      const forLine = fulfillmentCache
+        .get(orderKey)
+        .find(fo =>
+          (fo.line_items || []).some(li => String(li.line_item_id) === String(line.id))
+        );
+      const lineLocation = String(forLine?.assigned_location_id ?? "");
+
+      ours =
+        lineLocation === merchant.ourLocation &&
+        soldOnOurStock({
+          assigned: lineLocation,
+          available: await getInventoryAvailable({
+            ...shop,
+            inventoryItemId,
+            locationId: lineLocation,
+          }),
+          ourLocation: merchant.ourLocation,
+        });
+    } catch (error) {
+      // The order matters more than the stamp.
+      stats.ourStockUnknown = (stats.ourStockUnknown || 0) + 1;
+      console.warn(`[order-intake] our stock check failed for ${order.name}`, error.message);
+    }
   }
 
   if (write && store.connectInventory && inventoryItemId && merchant.ourLocation) {
@@ -544,7 +592,8 @@ async function decideLine({ store, merchant, shop, candidate, rate, fulfillmentC
     price: Math.round(Number(set?.price ?? line.price) * rate * 100) / 100,
     offerMarginOverride: set?.fee ?? null,
     paymentStatus: candidate.paymentStatus,
-    delivery: deliveryOf(line.variant_title),
+    delivery,
+    promisedShipBy: ours ? promisedShipBy(order.created_at) : null,
   };
 }
 
@@ -650,6 +699,9 @@ async function createIntakeRecord({ decision, merchant, candidate }) {
   if (RISK_LEVELS.has(p.risk)) fields[f.risk] = p.risk;
   if (decision.target === "pending") fields[f.notes] = "Store might have stock";
   if (decision.delivery && f.delivery) fields[f.delivery] = decision.delivery;
+  if (decision.promisedShipBy && f.promisedShipBy) {
+    fields[f.promisedShipBy] = decision.promisedShipBy;
+  }
 
   const tableId =
     decision.target === "uol" ? config.uolTableId : config.pendingIntakeTableId;
