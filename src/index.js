@@ -42,6 +42,7 @@ import {
 import {
   runStoreOrderOutcomes,
 } from "./jobs/storeOrderOutcomes.js";
+import { runStaleOutsourceCleanup } from "./jobs/staleOutsourceCleanup.js";
 
 import {
   runMakeWatchers,
@@ -91,6 +92,7 @@ const lastRuns = {
   orderIntake: null,
   shopifyTokens: null,
   storeOrderOutcomes: null,
+  staleOutsource: null,
 };
 
 app.get(
@@ -550,6 +552,23 @@ cron.schedule(
   }
 );
 
+// Store orders weeks old on Outsource: closed from Shopify's own outcome.
+// Dry run until STALE_OUTSOURCE_APPLY=true.
+cron.schedule(
+  process.env.STALE_OUTSOURCE_CRON || "30 5 * * *",
+  () => void runAndStore("staleOutsource", "scheduler"),
+  { timezone: "UTC" }
+);
+
+app.post("/jobs/stale-outsource/run", authorize, async (_req, res) => {
+  const result = await runAndStore("staleOutsource", "manual");
+  res.status(result?.skipped ? 409 : 200).json(result);
+});
+
+app.get("/jobs/stale-outsource/last", authorize, (_req, res) => {
+  res.json(lastRuns.staleOutsource || { never: true });
+});
+
 cron.schedule(
   config.storeFulfillmentCron,
   () =>
@@ -758,6 +777,11 @@ async function runAndStore(
     storeOrderOutcomes: {
       runner: runStoreOrderOutcomes,
       logName: "store-order-outcomes",
+    },
+
+    staleOutsource: {
+      runner: runStaleOutsourceCleanup,
+      logName: "stale-outsource",
     },
   };
 
