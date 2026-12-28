@@ -26,7 +26,7 @@ import {
   getOrderLineGroups,
   listIntakeOrders,
 } from "../services/shopify.js";
-import { findStoreListing } from "../services/supabase.js";
+import { findNetworkListing, findStoreListing } from "../services/supabase.js";
 import { searchStockxFirst } from "../services/retailed.js";
 import { escapeFormulaString } from "../utils/http.js";
 import { normalizeSize } from "../utils/sizes.js";
@@ -63,6 +63,8 @@ const UOL = {
   delivery: "fldhYXdPsWpHFivPt",
   offerMarginOverride: "fldgT80WEMD67h93Q",
   promisedShipBy: "fldHxpZBCbHs2xMJs",
+  networkPrice: "fldpjCZGR1azlbEF3",
+  networkCost: "fldnkuGD0WCjzB5xr",
 };
 
 // "42 / Express" -> "Express". Only stores with the delivery option have it.
@@ -228,6 +230,8 @@ async function runStore({ key, store, write, compare, lookbackMinutes, decisions
     token: m["Shopify Token"],
     ourLocation: String(m["Shopify Location ID"] ?? "").trim(),
     ownLocation: String(m["Shopify Own Stock Location ID"] ?? "").trim(),
+    // Set only with the supplier network on: sizes there are bought when they sell.
+    networkLocation: m["Supplier Network?"] ? String(m["Shopify Partner Location ID"] ?? "").trim() : "",
   };
 
   const shop = {
@@ -330,6 +334,7 @@ async function runStore({ key, store, write, compare, lookbackMinutes, decisions
         target: decision?.target ?? "skip",
         reason: decision?.reason,
         promisedShipBy: decision?.promisedShipBy ?? null,
+        networkPrice: decision?.network?.store_price ?? null,
         ...(compare ? { make: madeBy || "none" } : {}),
       });
 
@@ -573,6 +578,42 @@ async function decideLine({ store, merchant, shop, candidate, rate, fulfillmentC
     }
   }
 
+  // Sold from the supplier network: the order carries what the store pays, and
+  // the StockX runner buys the pair outright on it.
+  let network = null;
+
+  if (merchant.networkLocation) {
+    try {
+      const orderKey = String(order.id);
+
+      if (!fulfillmentCache.has(orderKey)) {
+        fulfillmentCache.set(
+          orderKey,
+          await getShopifyFulfillmentOrders({ ...shop, orderId: order.id })
+        );
+      }
+
+      const forLine = fulfillmentCache
+        .get(orderKey)
+        .find(fo =>
+          (fo.line_items || []).some(li => String(li.line_item_id) === String(line.id))
+        );
+
+      if (String(forLine?.assigned_location_id ?? "") === merchant.networkLocation) {
+        network = await findNetworkListing({
+          merchantRecordId: merchant.id,
+          sku: product.sku,
+          size,
+        });
+      }
+    } catch (error) {
+      // Without the price it would be bid on for days: the next run tries again.
+      if (Date.now() - Date.parse(order.created_at) < 30 * 60000) throw error;
+      stats.networkUnknown = (stats.networkUnknown || 0) + 1;
+      console.error(`[order-intake] supplier network check failed for ${order.name}`, error.message);
+    }
+  }
+
   const target =
     store.stockCheck &&
     store.stockCheck.ownLocations.includes(assigned) &&
@@ -594,6 +635,7 @@ async function decideLine({ store, merchant, shop, candidate, rate, fulfillmentC
     paymentStatus: candidate.paymentStatus,
     delivery,
     promisedShipBy: ours ? promisedShipBy(order.created_at) : null,
+    network,
   };
 }
 
@@ -701,6 +743,11 @@ async function createIntakeRecord({ decision, merchant, candidate }) {
   if (decision.delivery && f.delivery) fields[f.delivery] = decision.delivery;
   if (decision.promisedShipBy && f.promisedShipBy) {
     fields[f.promisedShipBy] = decision.promisedShipBy;
+  }
+
+  if (decision.network && f.networkPrice) {
+    fields[f.networkPrice] = Number(decision.network.store_price);
+    if (decision.network.cost) fields[f.networkCost] = Number(decision.network.cost);
   }
 
   const tableId =

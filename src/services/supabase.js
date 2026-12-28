@@ -41,6 +41,25 @@ export async function findStoreListing({
   return Array.isArray(rows) && rows.length ? rows[0] : null;
 }
 
+// What a store pays for a size of the supplier network, or null when it is
+// not in there. Closed sizes count: the order can be from just before.
+export async function findNetworkListing({ merchantRecordId, sku, size }) {
+  assertConfigured();
+
+  const params = new URLSearchParams({
+    select: "store_price,cost,status",
+    merchant_record_id: `eq.${merchantRecordId}`,
+    sku: `eq.${String(sku || "").trim().toUpperCase().replace(/\s+/g, "-")}`,
+    size: `eq.${String(size || "").trim()}`,
+    limit: "1",
+  });
+  const rows = await fetchJson(`${config.supabaseUrl}/rest/v1/supplier_network_listings?${params}`, {
+    headers: restHeaders(),
+  });
+
+  return Number(rows?.[0]?.store_price) > 0 ? rows[0] : null;
+}
+
 const restHeaders = () => ({
   apikey: config.supabaseKey,
   Authorization: `Bearer ${config.supabaseKey}`,
