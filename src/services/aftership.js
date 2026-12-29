@@ -39,6 +39,30 @@ export async function getTracking(
   });
 }
 
+// The part of a tracking that says why it is where it is, for reading only.
+export function describeTracking(number, tracking) {
+  if (!tracking) return { number, found: false };
+
+  const last = (tracking.checkpoints || []).at(-1);
+
+  return {
+    number,
+    found: true,
+    returnedNumber: tracking.tracking_number || null,
+    courier: tracking.slug || null,
+    tag: tracking.tag || null,
+    subtag: tracking.subtag_message || tracking.subtag || null,
+    active: tracking.active ?? null,
+    createdAt: tracking.created_at || null,
+    updatedAt: tracking.updated_at || null,
+    deliveredAt: tracking.shipment_delivery_date || null,
+    checkpoints: (tracking.checkpoints || []).length,
+    lastCheckpoint: last
+      ? { at: last.checkpoint_time || null, tag: last.tag || null, message: last.message || null }
+      : null
+  };
+}
+
 export async function createTracking({
   trackingNumber,
   orderId,

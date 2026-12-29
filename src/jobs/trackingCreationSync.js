@@ -486,7 +486,6 @@ async function processOrder(order) {
       audit(order, {
         carrierRoute: isUps ? "UPS" : "DPD",
         normalizedTrackingNumber,
-        sourceRecordId: existing.id,
         trackingUrl: existingTrackingUrl,
         duplicateErrorCode:
           error?.body?.meta?.code ?? null,

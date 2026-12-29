@@ -3,6 +3,7 @@ import cron from "node-cron";
 
 import { config } from "./config.js";
 
+import { describeTracking, getTracking } from "./services/aftership.js";
 import {
   runTrackingStatusSync,
 } from "./jobs/trackingStatusSync.js";
@@ -551,6 +552,43 @@ cron.schedule(
     timezone: "UTC",
   }
 );
+
+/*
+ * What AfterShip says about a parcel, read only.
+ *
+ * The status sync only acts on InTransit and Delivered, so a parcel on any
+ * other tag, or filed under the wrong courier, sits on Pending without an
+ * error anywhere. This shows which of the two it is. No names or addresses.
+ */
+app.get("/tracking/lookup", async (req, res) => {
+  if (
+    !config.lojiqPortalSecret ||
+    req.headers["x-kc-secret"] !== config.lojiqPortalSecret
+  ) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+
+  const numbers = [
+    ...new Set(
+      String(req.query.numbers || "")
+        .split(",")
+        .map(number => number.trim())
+        .filter(number => /^[A-Z0-9]{8,35}$/i.test(number))
+    )
+  ].slice(0, 20);
+
+  const parcels = [];
+
+  for (const number of numbers) {
+    try {
+      parcels.push(describeTracking(number, await getTracking(number)));
+    } catch (error) {
+      parcels.push({ number, error: error.message, status: error.status || null });
+    }
+  }
+
+  res.json({ parcels });
+});
 
 // Store orders weeks old on Outsource: closed from Shopify's own outcome.
 // Dry run until STALE_OUTSOURCE_APPLY=true.
