@@ -1,7 +1,7 @@
 import pLimit from "p-limit";
 import { config } from "../config.js";
 import { listRecords, getRecord, updateRecord } from "../services/airtable.js";
-import { getTracking } from "../services/aftership.js";
+import { createTracking, getTracking } from "../services/aftership.js";
 import { sendDeliveredDiscord, sendItemShipped, sendMemberWtbDelivered } from "../services/notifications.js";
 import { recordDelivery } from "../services/deliveries.js";
 
@@ -10,7 +10,8 @@ let running = false;
 const ORDER_FIELDS = [
   "Order ID", "Store Name", "Shopify Order Number", "Product Name", "SKU", "Size", "Brand",
   "Tracking Number", "Tracking URL", "Shipping Status", "Linked Seller ID", "Linked Inventory Unit",
-  "Linked Item ID", "Picture", "Record ID"
+  "Linked Item ID", "Picture", "Record ID",
+  "Fulfillment Status", "Last Shipping Timestamp"
 ];
 
 // A want-to-buy has no store and no Shopify order; it has a buyer and its
@@ -39,7 +40,7 @@ export async function runTrackingStatusSync({ source = "scheduler" } = {}) {
   // are what the health endpoint has always reported. Want-to-buys are
   // counted beside them rather than mixed in, so a run stays readable.
   const summary = {
-    source, shadowMode: config.shadowMode, checked: 0, shipped: 0, delivered: 0, unchanged: 0,
+    source, shadowMode: config.shadowMode, checked: 0, shipped: 0, delivered: 0, unchanged: 0, registered: 0,
     memberWtb: { checked: 0, shipped: 0, delivered: 0, unchanged: 0 },
     errors: []
   };
@@ -108,9 +109,55 @@ export async function runTrackingStatusSync({ source = "scheduler" } = {}) {
   }
 }
 
+const REGISTER_WITHIN_MS = 45 * 24 * 60 * 60 * 1000;
+
+/*
+ * Whether a parcel AfterShip does not know should be registered now.
+ *
+ * Only recent and not cancelled: AfterShip forgets parcels after a while, and
+ * a hundred orders from months ago would each cost a new tracking.
+ */
+export function shouldRegister(fields, now = Date.now()) {
+  if (fields["Fulfillment Status"] === "Cancelled") return false;
+
+  const since = Date.parse(fields["Last Shipping Timestamp"] || "");
+
+  return Number.isFinite(since) && now - since < REGISTER_WITHIN_MS;
+}
+
 async function processOrder(order) {
   const fields = order.fields;
   const tracking = await getTracking(fields["Tracking Number"]);
+
+  /*
+   * Pending here, unknown at AfterShip: the parcel would never move, and the
+   * seller got a delay penalty for a delivered pair (UNION, 18-12-2026). The
+   * creation job only looks at orders without a status, so it is put right
+   * here. The next run reads the status.
+   */
+  if (!tracking) {
+    if (!shouldRegister(fields)) return "unchanged";
+
+    if (!config.shadowMode) {
+      try {
+        await createTracking({
+          trackingNumber: String(fields["Tracking Number"]).trim(),
+          orderId: fields["Order ID"],
+          airtableRecordId: order.id,
+        });
+      } catch (error) {
+        // Several orders in one box: the first one of this run registered it.
+        const again = Number(error?.body?.meta?.code) === 4003 &&
+          await getTracking(fields["Tracking Number"]);
+
+        if (!again) throw error;
+      }
+    }
+
+    console.log("[tracking-sync] REGISTERED", audit(order));
+    return "registered";
+  }
+
   const tag = tracking?.tag;
 
   if (tag === "InTransit" && fields["Shipping Status"] !== "Shipped") {
